@@ -5,12 +5,14 @@ on:
     branches:
       - master
       - 'dev/**'
+      - 'cursor/**'
     tags:
       - "v*"
   pull_request:
     branches:
       - master
       - 'dev/**'
+      - 'cursor/**'
 
 permissions:
   id-token: write
@@ -109,6 +111,27 @@ jobs:
             -L/usr/local/cuda-12.1/targets/x86_64-linux/lib/stubs 
             -lcuda -o comfy_aimdo/aimdo.so
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel repair --exclude libcuda.so.1 -w {dest_dir} {wheel}"
+
+      - name: Build experimental Intel XPU wheel
+        if: runner.os == 'Linux'
+        run: |
+          if [ -z "${LEVEL_ZERO_HOME:-}" ]; then
+            echo "Skipping Intel XPU build because LEVEL_ZERO_HOME is not configured."
+            exit 0
+          fi
+          pip install build
+          rm -f comfy_aimdo/aimdo_xpu.so comfy_aimdo/aimdo_xpu.dll
+          gcc -shared -fPIC -O2 -g -DAIMDO_INTEL_XPU src/*.c src-posix/*.c \
+            -Isrc -I"${LEVEL_ZERO_HOME}/include" -L"${LEVEL_ZERO_HOME}/lib64" \
+            -lze_loader -o comfy_aimdo/aimdo_xpu.so
+          python3 -m build --wheel --outdir wheelhouse-xpu/
+
+      - name: Upload experimental Intel XPU wheel
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-intel-xpu
+          path: ./wheelhouse-xpu/*.whl
 
       - name: Upload wheels
         uses: actions/upload-artifact@v4

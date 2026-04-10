@@ -1,0 +1,9 @@
+#!/bin/bash
+
+set -euo pipefail
+
+echo "Intel XPU build requires Level Zero headers and libze_loader."
+echo "Example compile command:"
+echo "  gcc -shared -o comfy_aimdo/aimdo_xpu.so -fPIC -Werror \\"
+echo "      -DAIMDO_INTEL_XPU src/*.c src-posix/*.c \\"
+echo "      -Isrc -lze_loader"

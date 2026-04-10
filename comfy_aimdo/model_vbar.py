@@ -2,10 +2,12 @@ import ctypes
 
 from . import control
 
-lib = control.lib
 
-# Bindings
-if lib is not None:
+def _get_lib():
+    lib = control.lib
+    if lib is None:
+        return None
+
     lib.vbar_allocate.argtypes = [ctypes.c_uint64, ctypes.c_int]
     lib.vbar_allocate.restype = ctypes.c_void_p
 
@@ -43,9 +45,13 @@ if lib is not None:
     lib.vbar_get_watermark.restype = ctypes.c_size_t
 
     lib.vbar_get_residency.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    return lib
 
 class ModelVBAR:
     def __init__(self, size, device):
+        lib = _get_lib()
+        if lib is None:
+            raise RuntimeError("comfy-aimdo is not initialized")
         self._ptr = lib.vbar_allocate(int(size), device)
         if not self._ptr:
             raise MemoryError("VBAR allocation failed")
@@ -55,10 +61,10 @@ class ModelVBAR:
         self.base_addr = lib.vbar_get(self._ptr)
 
     def prioritize(self):
-        lib.vbar_prioritize(self._ptr)
+        _get_lib().vbar_prioritize(self._ptr)
 
     def deprioritize(self):
-        lib.vbar_deprioritize(self._ptr)
+        _get_lib().vbar_deprioritize(self._ptr)
 
     def alloc(self, num_bytes):
         self.offset = (self.offset + 511) & ~511
@@ -80,7 +86,7 @@ class ModelVBAR:
         offset = alloc - self.base_addr
         # +2, one for misalignment and one for rounding
         signature = (ctypes.c_uint32 * (size // (32 * 1024 ** 2) + 2))()
-        res = lib.vbar_fault(self._ptr, offset, size, signature)
+        res = _get_lib().vbar_fault(self._ptr, offset, size, signature)
         if res == 0:
             return signature
         elif res == 1:
@@ -90,22 +96,22 @@ class ModelVBAR:
 
     def unpin(self, alloc, size):
         offset = alloc - self.base_addr
-        lib.vbar_unpin(self._ptr, offset, size)
+        _get_lib().vbar_unpin(self._ptr, offset, size)
 
     def loaded_size(self):
-        return lib.vbar_loaded_size(self._ptr)
+        return _get_lib().vbar_loaded_size(self._ptr)
 
     def set_watermark_limit(self, size_bytes):
-        lib.vbar_set_watermark_limit(self._ptr, size_bytes)
+        _get_lib().vbar_set_watermark_limit(self._ptr, size_bytes)
 
     def free_memory(self, size_bytes):
-        return lib.vbar_free_memory(self._ptr, int(size_bytes))
+        return _get_lib().vbar_free_memory(self._ptr, int(size_bytes))
 
     def get_nr_pages(self):
-        return lib.vbar_get_nr_pages(self._ptr)
+        return _get_lib().vbar_get_nr_pages(self._ptr)
 
     def get_watermark(self):
-        return lib.vbar_get_watermark(self._ptr)
+        return _get_lib().vbar_get_watermark(self._ptr)
 
     def get_residency(self):
         """Returns a list of per-page status flags.
@@ -114,12 +120,14 @@ class ModelVBAR:
         """
         nr_pages = self.get_nr_pages()
         buf = (ctypes.c_uint8 * nr_pages)()
-        lib.vbar_get_residency(self._ptr, buf, nr_pages)
+        _get_lib().vbar_get_residency(self._ptr, buf, nr_pages)
         return list(buf)
 
     def __del__(self):
         if hasattr(self, '_ptr') and self._ptr:
-            lib.vbar_free(self._ptr)
+            lib = _get_lib()
+            if lib is not None:
+                lib.vbar_free(self._ptr)
             self._ptr = None
 
 def vbar_fault(alloc):
@@ -139,9 +147,10 @@ def vbar_signature_compare(a, b):
     return memoryview(a) == memoryview(b)
 
 def vbars_reset_watermark_limits():
-    lib.vbars_reset_watermark_limits()
+    _get_lib().vbars_reset_watermark_limits()
 
 def vbars_analyze():
+    lib = _get_lib()
     if lib is None:
         return 0
     return lib.vbars_analyze(False)

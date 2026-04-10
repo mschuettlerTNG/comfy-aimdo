@@ -4,10 +4,11 @@ This project is a pytorch VRAM allocator that implements on-demand offloading of
 
 ## Support:
 
-* **Nvidia GPUs only**
-* **Pytorch 2.8+**
-* **Cuda 12.8+**
-* **Windows 11+** / **Linux** as per python ManyLinux support
+* **NVIDIA CUDA**: supported today
+* **Intel XPU / Level Zero**: experimental scaffolding included, hardware validation still required
+* **PyTorch 2.8+** for CUDA
+* **PyTorch 2.11+** required for the experimental `torch.xpu.memory.XPUPluggableAllocator` path
+* **Windows 11+** / **Linux** as per Python wheel support
 
 ---
 
@@ -48,6 +49,27 @@ see examples/example.py
 
 * VBAR allocation is done with `cuMemAddressReserve()`, faulting with `cuMemCreate()` and `cuMemMap()` and all frees done with appropriate converse APIs.
 * For consistency with VBAR memory management, main pytorch allocator plugin is also implemented with `cuMemAddressReserve` -> `cuMemCreate` -> `cuMemMap`. This also behaves a lot better on Windows systems with System Memory fallback.
+
+### Experimental Intel XPU backend
+
+An experimental Intel backend can also be built with `AIMDO_INTEL_XPU=1`, which switches the native library from CUDA driver APIs to Intel Level Zero virtual memory APIs. This backend currently:
+
+* initializes a discrete Intel GPU through Level Zero,
+* reserves/maps/unmaps VMM ranges through `zeVirtualMem*` / `zePhysicalMem*`,
+* exposes backend metadata to Python, and
+* can construct a PyTorch `XPUPluggableAllocator` when the installed PyTorch build supports it.
+
+Current limitations:
+
+* raw Level Zero VMM pointers are **not yet wrapped into PyTorch XPU tensors**; `aimdo_to_tensor()` intentionally raises on the XPU backend,
+* eviction/free paths still need validation on real Intel Arc hardware because Level Zero does not provide a CUDA-style context-wide synchronize call,
+* CI in this repository does not yet build or test the XPU library.
+
+For controlled experiments, the XPU backend recognizes:
+
+* `AIMDO_BACKEND=xpu` to prefer loading `aimdo_xpu.so` / `aimdo_xpu.dll`,
+* `AIMDO_XPU_ALLOW_INTEGRATED=1` to allow integrated GPUs during enumeration,
+* `AIMDO_XPU_ALLOW_UNSAFE_EVICT=1` to bypass the current synchronization safety gate for eviction logic.
 
 ## Caveats:
 

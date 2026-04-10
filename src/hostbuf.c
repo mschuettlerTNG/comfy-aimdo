@@ -9,8 +9,9 @@ void *hostbuf_allocate(uint64_t size) {
         return NULL;
     }
 
-    if (!CHECK_CU(cuMemAllocHost(&ptr, alloc_size))) {
-        log(DEBUG, "%s: CUDA host allocation failed (%zuk)\n", __func__, alloc_size / K);
+    if (!CHECK_CU(aimdo_host_alloc(&ptr, alloc_size))) {
+        log(DEBUG, "%s: %s host allocation failed (%zuk)\n",
+            __func__, aimdo_backend_name(), alloc_size / K);
         return NULL;
     }
 
@@ -22,5 +23,5 @@ void hostbuf_free(void *arg) {
     if (!arg) {
         return;
     }
-    CHECK_CU(cuMemFreeHost(arg));
+    CHECK_CU(aimdo_host_free(arg));
 }
