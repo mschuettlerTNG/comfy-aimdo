@@ -1,5 +1,41 @@
 #include "plat.h"
 
+#if defined(AIMDO_INTEL_XPU)
+
+int aimdo_cuda_malloc(CUdeviceptr *devPtr, size_t size,
+                      CUresult (*true_cuMemAlloc_v2)(CUdeviceptr*, size_t)) {
+    (void)devPtr;
+    (void)size;
+    (void)true_cuMemAlloc_v2;
+    return ZE_RESULT_ERROR_UNSUPPORTED_FEATURE;
+}
+
+int aimdo_cuda_free(CUdeviceptr devPtr,
+                    CUresult (*true_cuMemFree_v2)(CUdeviceptr)) {
+    (void)devPtr;
+    (void)true_cuMemFree_v2;
+    return ZE_RESULT_ERROR_UNSUPPORTED_FEATURE;
+}
+
+int aimdo_cuda_malloc_async(CUdeviceptr *devPtr, size_t size, CUstream hStream,
+                            CUresult (*true_cuMemAllocAsync)(CUdeviceptr*, size_t, CUstream)) {
+    (void)devPtr;
+    (void)size;
+    (void)hStream;
+    (void)true_cuMemAllocAsync;
+    return ZE_RESULT_ERROR_UNSUPPORTED_FEATURE;
+}
+
+int aimdo_cuda_free_async(CUdeviceptr devPtr, CUstream hStream,
+                          CUresult (*true_cuMemFreeAsync)(CUdeviceptr, CUstream)) {
+    (void)devPtr;
+    (void)hStream;
+    (void)true_cuMemFreeAsync;
+    return ZE_RESULT_ERROR_UNSUPPORTED_FEATURE;
+}
+
+#else
+
 #define SIZE_HASH_SIZE 1024
 /* cudaMalloc does not guarantee fragmentation handling as well as cudaMallocAsync,
  * so we reserve a small extra headroom when forcing budget pressure.
@@ -229,5 +265,7 @@ cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream) {
      */
     return (cudaError_t)aimdo_cuda_free_async((CUdeviceptr)devPtr, (CUstream)stream, cuMemFreeAsync);
 }
+
+#endif
 
 #endif

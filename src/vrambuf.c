@@ -15,7 +15,7 @@ void *vrambuf_create(int device, size_t max_size) {
     buf->device = device;
     buf->max_size = max_size;
 
-    if (!CHECK_CU(cuMemAddressReserve(&buf->base_ptr, max_size, 0, 0, 0))) {
+    if (!CHECK_CU(aimdo_mem_address_reserve(&buf->base_ptr, max_size))) {
         log(ERROR, "%s: %d %zuk\n", __func__, device, max_size / K);
         free(buf);
         return NULL;
@@ -93,14 +93,14 @@ void vrambuf_destroy(void *arg) {
     }
 
     if (buf->allocated > 0) {
-        CHECK_CU(cuMemUnmap(buf->base_ptr, buf->allocated));
+        CHECK_CU(aimdo_mem_unmap(buf->base_ptr, buf->allocated));
     }
 
     for (i = 0; i < buf->handle_count; i++) {
-        CHECK_CU(cuMemRelease(buf->handles[i]));
+        CHECK_CU(aimdo_mem_release(buf->handles[i]));
     }
 
-    CHECK_CU(cuMemAddressFree(buf->base_ptr, buf->max_size));
+    CHECK_CU(aimdo_mem_address_free(buf->base_ptr, buf->max_size));
     total_vram_usage -= buf->allocated;
     free(buf);
 }

@@ -92,8 +92,8 @@ static inline bool mod1(ModelVBAR *mv, size_t page_nr, bool do_free, bool do_unp
 
     do_free = do_free && rp->handle && (do_unpin || !rp->pinned);
     if (do_free) {
-        CHECK_CU(cuMemUnmap(vaddr, VBAR_PAGE_SIZE));
-        CHECK_CU(cuMemRelease(rp->handle));
+        CHECK_CU(aimdo_mem_unmap(vaddr, VBAR_PAGE_SIZE));
+        CHECK_CU(aimdo_mem_release(rp->handle));
         total_vram_usage -= VBAR_PAGE_SIZE;
         rp->handle = 0;
         mv->resident_count--;
@@ -119,7 +119,11 @@ size_t vbars_free(size_t size) {
          i = i->higher) {
         for (;pages_needed && i->watermark > i->watermark_limit; i->watermark--) {
             if (!dirty) {
-                CHECK_CU(cuCtxSynchronize());
+                if (!CHECK_CU(aimdo_context_synchronize())) {
+                    log(DEBUG, "Could not synchronize %s backend before VBAR eviction\n",
+                        aimdo_backend_name());
+                    return pages_needed;
+                }
                 dirty = true;
             }
             if (mod1(i, i->watermark - 1, true, false)) {
@@ -141,7 +145,11 @@ static inline size_t move_cursor_to_absent(ModelVBAR *mv, size_t cursor) {
 static void vbars_free_for_vbar(ModelVBAR *mv, size_t target) {
     size_t cursor = move_cursor_to_absent(mv, 0);
 
-    CHECK_CU(cuCtxSynchronize());
+    if (!CHECK_CU(aimdo_context_synchronize())) {
+        log(DEBUG, "Could not synchronize %s backend before targeted VBAR eviction\n",
+            aimdo_backend_name());
+        return;
+    }
 
     for (ModelVBAR *i = lowest_priority.higher;
          cursor < target && cursor < mv->watermark && i != &highest_priority;
@@ -196,7 +204,7 @@ void *vbar_allocate(uint64_t size, int device) {
     }
 
     /* FIXME: Do I care about alignment? Does Cuda just look after itself? */
-    if (!CHECK_CU(cuMemAddressReserve(&mv->vbar, size, 0, 0, 0))) {
+    if (!CHECK_CU(aimdo_mem_address_reserve(&mv->vbar, size))) {
         log(ERROR, "Could not reseve Virtual Address space for VBAR\n");
         free(mv);
         return NULL;
@@ -337,34 +345,48 @@ int vbar_fault(void *vbar, uint64_t offset, uint64_t size, uint32_t *signature) 
 SHARED_EXPORT
 void vbar_unpin(void *vbar, uint64_t offset, uint64_t size) {
     ModelVBAR *mv = (ModelVBAR *)vbar;
+    bool can_trim = false;
 
     log(VVERBOSE, "%s (start): offset=%lldk, size=%lldk\n", __func__, (ull)(offset / K), (ull)(size / K));
     vbars_dirty = true;
     size_t page_end = VBAR_GET_PAGE_NR_UP(offset + size);
 
     if (page_end > mv->watermark) {
-        CHECK_CU(cuCtxSynchronize());
+        if (!CHECK_CU(aimdo_context_synchronize())) {
+            log(DEBUG, "Skipping %s VBAR trim because synchronization is unavailable\n",
+                aimdo_backend_name());
+        } else {
+            can_trim = true;
+        }
     }
 
     for (uint64_t page_nr = VBAR_GET_PAGE_NR(offset); page_nr < page_end && page_nr < mv->nr_pages; page_nr++) {
-        mod1(mv, page_nr, page_nr >= mv->watermark, true);
+        bool can_free = can_trim && page_nr >= mv->watermark;
+        mod1(mv, page_nr, can_free, true);
     }
 }
 
 SHARED_EXPORT
 void vbar_free(void *vbar) {
     ModelVBAR *mv = (ModelVBAR *)vbar;
+    bool can_sync;
 
     log(DEBUG, "%s: vbar=%p\n", __func__, vbar);
     vbars_dirty = true;
 
-    CHECK_CU(cuCtxSynchronize());
+    can_sync = CHECK_CU(aimdo_context_synchronize());
+    if (!can_sync) {
+        log(WARNING, "Destroying VBAR without proven %s synchronization; resident pages stay mapped\n",
+            aimdo_backend_name());
+    }
 
     for (uint64_t page_nr = 0; page_nr < mv->nr_pages; page_nr++) {
-        mod1(mv, page_nr, true, true);
+        mod1(mv, page_nr, can_sync, true);
     }
     remove_vbar(mv);
-    CHECK_CU(cuMemAddressFree(mv->vbar, (size_t)mv->nr_pages * VBAR_PAGE_SIZE));
+    if (can_sync) {
+        CHECK_CU(aimdo_mem_address_free(mv->vbar, (size_t)mv->nr_pages * VBAR_PAGE_SIZE));
+    }
     free(mv);
 }
 
@@ -407,7 +429,11 @@ uint64_t vbar_free_memory(void *vbar, uint64_t size) {
     log(DEBUG, "%s (start): size=%lldk\n", __func__, (ull)size);
     vbars_dirty = true;
 
-    CHECK_CU(cuCtxSynchronize());
+    if (!CHECK_CU(aimdo_context_synchronize())) {
+        log(DEBUG, "Could not synchronize %s backend before freeing VBAR pages\n",
+            aimdo_backend_name());
+        return 0;
+    }
 
     for (;pages_to_free && mv->watermark > mv->watermark_limit; mv->watermark--) {
         /* In theory we should never have pins here, but
